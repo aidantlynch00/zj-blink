@@ -3,9 +3,9 @@ mod version;
 
 use std::collections::BTreeMap;
 use zellij_tile::prelude::*;
-use serde::{Serialize, Deserialize};
+use serde::Deserialize;
 use serde_json;
-use models::{Alert, Session};
+use models::{Task, Session, TaskSpecifier};
 use version::{CompatibilityInfo, SemanticVersion};
 
 #[cfg(feature = "tracing")]
@@ -42,10 +42,25 @@ struct Plugin {
 
 register_plugin!(Plugin);
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
+struct CommandBody {
+    session: String,
+    #[serde(flatten)]
+    specifier: TaskSpecifier,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "command")]
 #[serde(rename_all = "kebab-case")]
 enum Command {
+    Add(CommandBody),
+    Remove(CommandBody),
+    Alert {
+        #[serde(flatten)]
+        body: CommandBody,
+        blink: bool,
+    },
+    Clear(CommandBody),
 }
 
 impl ZellijPlugin for Plugin {
@@ -159,6 +174,7 @@ impl Plugin {
     fn handle_command(&mut self) {
         if let Some(command) = self.buffered_command.take() {
             match command {
+                _ => { },
             }
         }
     }

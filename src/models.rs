@@ -1,16 +1,50 @@
 use std::collections::BTreeMap;
+use serde::Deserialize;
 use ansi_term::Color;
 
-pub struct Alert {
-    uid: String,
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum TaskSpecifier {
+    Both {
+        uid: String,
+        name: String,
+    },
+    Uid {
+        uid: String
+    },
+    Name {
+        name: String
+    },
+}
+
+impl TaskSpecifier {
+    pub fn uid(&self) -> &String {
+        match self {
+            TaskSpecifier::Both { uid, .. } => &uid,
+            TaskSpecifier::Uid { uid } => &uid,
+            TaskSpecifier::Name { name } => &name,
+        }
+    }
+
+    pub fn name(&self) -> Option<&String> {
+        match self {
+            TaskSpecifier::Both { name, .. } => Some(&name),
+            TaskSpecifier::Uid { .. } => None,
+            TaskSpecifier::Name { name } => Some(&name),
+        }
+    }
+}
+
+
+pub struct Task {
     name: String,
-    blink: bool,
+    alert: Option<bool>,
 }
 
 pub struct Session {
     name: String,
     current: bool,
-    alerts: BTreeMap<String, Alert>,
+    alerts: BTreeMap<String, Task>,
 }
 
 impl Session {
