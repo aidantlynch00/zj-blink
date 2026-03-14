@@ -1,9 +1,11 @@
+mod models;
 mod version;
 
 use std::collections::BTreeMap;
 use zellij_tile::prelude::*;
 use serde::{Serialize, Deserialize};
 use serde_json;
+use models::{Alert, Session};
 use version::{CompatibilityInfo, SemanticVersion};
 
 #[cfg(feature = "tracing")]
@@ -28,13 +30,14 @@ pub fn init_tracing() {
         .expect("failed to init tracing");
 }
 
+
 #[derive(Default)]
 struct Plugin {
     compat_info: CompatibilityInfo,
     buffered_events: Vec<Event>,
     buffered_command: Option<Command>,
     permission_granted: Option<bool>,
-    sessions: Option<Vec<SessionInfo>>,
+    sessions: BTreeMap<String, Session>,
 }
 
 register_plugin!(Plugin);
@@ -87,23 +90,25 @@ impl ZellijPlugin for Plugin {
                 tracing::info!("permission granted");
                 self.permission_granted = Some(true);
                 self.finish_setup();
+                true
             },
             (_, Event::PermissionRequestResult(PermissionStatus::Denied)) => {
                 tracing::info!("permission denied, closing");
                 self.permission_granted = Some(false);
                 close_self();
+                false
             },
             (None, _) => {
                 self.buffered_events.push(event);
+                false
             },
             (Some(true), _) => {
                 self.handle_event(event);
                 self.handle_command();
+                true
             },
-            (Some(false), _) => { }
+            (Some(false), _) => false
         }
-
-        false
     }
 
     #[tracing::instrument(skip_all)]
@@ -124,16 +129,92 @@ impl ZellijPlugin for Plugin {
         self.buffered_command = Some(command);
         self.handle_command();
 
-        false
+        true
     }
 
     #[tracing::instrument(skip_all)]
-    fn render(&mut self, _rows: usize, _cols: usize) {
-        // do not render if versions are compatible
+    fn render(&mut self, rows: usize, cols: usize) {
         if self.compat_info.compatible() {
-            return;
+            self.render_sessions();
+        }
+        else {
+            self.render_compat_info();
+        }
+    }
+}
+
+impl Plugin {
+    #[tracing::instrument(skip_all)]
+    fn handle_event(&mut self, event: Event) {
+        match event {
+            Event::SessionUpdate(sessions, _) => {
+                tracing::debug!("handling session update event");
+                self.update_session_list(sessions);
+            },
+            _ => { }
+        }
+    }
+
+    #[tracing::instrument(skip_all)]
+    fn handle_command(&mut self) {
+        if let Some(command) = self.buffered_command.take() {
+            match command {
+            }
+        }
+    }
+
+    #[tracing::instrument(skip_all)]
+    fn finish_setup(&mut self) {
+        while self.buffered_events.len() > 0 {
+            let event = self.buffered_events.pop().unwrap();
+            self.handle_event(event);
         }
 
+        self.handle_command();
+    }
+
+    #[tracing::instrument(skip_all)]
+    fn update_session_list(&mut self, sessions: Vec<SessionInfo>) {
+        let mut old_sessions = std::mem::replace(
+            &mut self.sessions,
+            BTreeMap::new()
+        );
+
+        for session in sessions {
+            let name = session.name;
+            let current = session.is_current_session;
+            let session = old_sessions.remove(&name)
+                .map_or_else(
+                    || Session::new(name.clone(), current),
+                    |mut old_session| {
+                        old_session.set_current(current);
+                        old_session
+                    }
+                );
+
+            self.sessions.insert(name, session);
+        }
+    }
+
+    #[tracing::instrument(skip_all)]
+    fn set_compatibility(&mut self) {
+        let version = get_zellij_version();
+        let version = version.as_str();
+        tracing::debug!("zellij version: {}", version);
+
+        let version = SemanticVersion::try_from(version).ok();
+        self.compat_info = CompatibilityInfo::new(version);
+    }
+
+    #[tracing::instrument(skip_all)]
+    fn render_sessions(&self) {
+        for (_, session) in &self.sessions {
+            session.render();
+        }
+    }
+
+    #[tracing::instrument(skip_all)]
+    fn render_compat_info(&self) {
         tracing::info!("rendering compatibility info");
         let min_version = self.compat_info.min_version.to_string();
 
@@ -154,52 +235,5 @@ impl ZellijPlugin for Plugin {
             ]);
 
         print_table_with_coordinates(table, 0, 2, None, None);
-    }
-}
-
-impl Plugin {
-    #[tracing::instrument(skip_all)]
-    fn handle_event(&mut self, event: Event) {
-        match event {
-            Event::SessionUpdate(sessions, _) => {
-                tracing::debug!("handling session update event");
-                self.sessions = Some(sessions);
-            },
-            _ => { }
-        }
-    }
-
-    #[tracing::instrument(skip_all)]
-    fn handle_command(&mut self) {
-        // do not handle the command before having session list
-        if self.sessions.is_none() {
-            tracing::debug!("cannot handle command yet");
-            return;
-        };
-
-        if let Some(command) = self.buffered_command.take() {
-            match command {
-            }
-        }
-    }
-
-    #[tracing::instrument(skip_all)]
-    fn finish_setup(&mut self) {
-        while self.buffered_events.len() > 0 {
-            let event = self.buffered_events.pop().unwrap();
-            self.handle_event(event);
-        }
-
-        self.handle_command();
-    }
-
-    #[tracing::instrument(skip_all)]
-    fn set_compatibility(&mut self) {
-        let version = get_zellij_version();
-        let version = version.as_str();
-        tracing::debug!("zellij version: {}", version);
-
-        let version = SemanticVersion::try_from(version).ok();
-        self.compat_info = CompatibilityInfo::new(version);
     }
 }
