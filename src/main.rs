@@ -10,15 +10,15 @@ use version::{CompatibilityInfo, SemanticVersion};
 
 #[cfg(feature = "tracing")]
 pub fn init_tracing() {
-    use std::fs::File;
+    use std::fs::OpenOptions;
     use std::sync::Arc;
     use tracing_subscriber::layer::SubscriberExt;
 
-    let file = File::create("/tmp/zj-blink.log");
-    let file = match file {
-        Ok(file) => file,
-        Err(error) => panic!("error creating log file: {:?}", error)
-    };
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("/tmp/zj-blink.log")
+        .expect("error creating log file");
 
     let writer = tracing_subscriber::fmt::layer()
         .with_writer(Arc::new(file));
@@ -58,6 +58,7 @@ enum Command {
     Alert {
         #[serde(flatten)]
         body: CommandBody,
+        #[serde(default)]
         blink: bool,
     },
     Clear(CommandBody),
@@ -133,6 +134,7 @@ impl ZellijPlugin for Plugin {
             None => return false
         };
 
+        tracing::debug!("pipe payload: {}", payload);
         let command = match serde_json::from_str::<Command>(&payload) {
             Ok(command) => command,
             Err(de_err) => {
@@ -163,7 +165,6 @@ impl Plugin {
     fn handle_event(&mut self, event: Event) {
         match event {
             Event::SessionUpdate(sessions, _) => {
-                tracing::debug!("handling session update event");
                 self.update_session_list(sessions);
             },
             _ => { }
